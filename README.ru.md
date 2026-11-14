@@ -114,7 +114,7 @@ fi
 
 ## Настройка
 
-`~/.config/rix/config.toml` необязателен. Пример — в [`config.example.toml`](config.example.toml).
+`~/.config/rix/config.toml` необязателен. Пример — в [`config.example.toml`](config.example.toml). Подробное руководство по префиксу, настройкам компиляции, USE-флагам и переопределениям для пакетов — в [`COMPILE.ru.md`](COMPILE.ru.md) ([English](COMPILE.md)).
 
 ```toml
 prefix = "/opt/rix"

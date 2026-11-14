@@ -114,7 +114,7 @@ A source without `://` is a file next to the recipe, such as a patch: `patch -Np
 
 ## Configuration
 
-`~/.config/rix/config.toml` is optional. See [`config.example.toml`](config.example.toml).
+`~/.config/rix/config.toml` is optional. See [`config.example.toml`](config.example.toml). For a full guide to the prefix, compile settings, USE flags and per-package overrides, see [`COMPILE.md`](COMPILE.md) ([Russian](COMPILE.ru.md)).
 
 ```toml
 prefix = "/opt/rix"

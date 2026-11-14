@@ -1,5 +1,6 @@
 # Copy to ~/.config/rix/config.toml (everything is optional).
 # Works like Gentoo's make.conf + package.use + package.env.
+# Full guide: COMPILE.md (English) / COMPILE.ru.md (Russian).
 
 prefix = "/opt/rix"
 
