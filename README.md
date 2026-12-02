@@ -16,7 +16,7 @@ rix lives in its own prefix (`/opt/rix` by default), next to whatever system you
 
 With prefix `/usr`, rix becomes the system package manager of a Linux From Scratch system. One tool covers both cases.
 
-> **Status:** early and experimental. The core works and is tested on throwaway recipes, but there are no real recipes yet. `zlib` and `hello` in `recipes/` are test recipes.
+> **Status:** early and experimental. The core works and is tested on throwaway recipes. `zlib` and `hello` in `recipes/` are test recipes; `cava` and `helix` are real package recipes.
 
 ## Features
 

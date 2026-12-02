@@ -1,0 +1,7 @@
+HELIX_DEFAULT_RUNTIME="$PREFIX/lib/helix/runtime" \
+    cargo build --release --locked --package helix-term
+
+install -Dm755 target/release/hx "$PKG$PREFIX/lib/helix/hx"
+mkdir -p "$PKG$PREFIX/bin" "$PKG$PREFIX/lib/helix"
+ln -s ../lib/helix/hx "$PKG$PREFIX/bin/hx"
+cp -a runtime "$PKG$PREFIX/lib/helix/"

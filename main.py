@@ -4,10 +4,12 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import time
 import tomllib
 import urllib.error
@@ -16,7 +18,7 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-VERSION = "0.3.1"
+VERSION = "0.3.2"
 
 BASE_DIR = Path(__file__).resolve().parent
 # Recipes: one directory per package with package.toml + build script
@@ -167,10 +169,13 @@ def make_context(args):
             raise RixError(f"{where}: [package.{name}] must be a table")
         check_settings(settings, f"{where} [package.{name}]")
 
-    prefix = PurePosixPath(
+    prefix_value = (
         args.prefix or os.environ.get("RIX_PREFIX") or config.get("prefix")
         or DEFAULT_PREFIX
     )
+    if not isinstance(prefix_value, str):
+        raise RixError(f"{where}: 'prefix' must be an absolute path string")
+    prefix = PurePosixPath(prefix_value)
     if not prefix.is_absolute() or ".." in prefix.parts or str(prefix) == "/":
         raise RixError(f"Invalid prefix: {prefix} (must be an absolute directory, not /)")
 
@@ -406,7 +411,9 @@ def load_repo():
 def archive_path(recipe, ctx):
     """Packages only work in the prefix they were built for, so each prefix
     gets its own directory: packages/opt-rix/zlib-1.3.1.tar.xz"""
-    prefix_dir = str(ctx.prefix).strip("/").replace("/", "-")
+    prefix_text = str(ctx.prefix)
+    prefix_dir = prefix_text.strip("/").replace("/", "-") or "root"
+    prefix_dir += "-" + hashlib.sha256(prefix_text.encode()).hexdigest()[:12]
     return PACKAGES_DIR / prefix_dir / f"{recipe['name']}-{recipe['version']}.tar.xz"
 
 
@@ -825,6 +832,23 @@ def install_package(archive, ctx, explicit=True, force=False):
 
         members = [m for m in tar.getmembers() if m.name != PKGINFO_NAME]
         validate_members(members, archive, ctx)
+        if not isinstance(info["name"], str) or not NAME_RE.fullmatch(info["name"]):
+            raise RixError(f"{archive}: invalid package name in {PKGINFO_NAME}")
+        if not isinstance(info["version"], str) or not NAME_RE.fullmatch(info["version"]):
+            raise RixError(f"{archive}: invalid package version in {PKGINFO_NAME}")
+        if (not isinstance(info["files"], list)
+                or not all(isinstance(path, str) for path in info["files"])):
+            raise RixError(f"{archive}: 'files' must be a list of paths")
+        actual_files = sorted(
+            "/" + member.name
+            for member in members
+            if member.isfile() or member.issym() or member.islnk()
+        )
+        if sorted(info["files"]) != actual_files:
+            raise RixError(f"{archive}: {PKGINFO_NAME} file list does not match archive")
+        if (not isinstance(info["depends"], list)
+                or not all(isinstance(dep, str) for dep in info["depends"])):
+            raise RixError(f"{archive}: 'depends' must be a list of package names")
 
         db = load_installed(ctx)
         old = find_installed(db, name)
@@ -861,30 +885,59 @@ def install_package(archive, ctx, explicit=True, force=False):
             if m.isdir() and not os.path.lexists(ctx.path(m.name))
         ]
 
-        for member in members:
-            target = ctx.path(member.name)
+        staging = Path(tempfile.mkdtemp(prefix=".rix-install-", dir=str(root)))
+        rollback = Path(tempfile.mkdtemp(prefix=".rix-rollback-", dir=str(root)))
+        backups = []
+        created = []
 
-            if member.isdir():
-                # Keep existing directories (and dir symlinks like /lib) as they are
-                if not os.path.lexists(target):
-                    tar.extract(member, root, filter="fully_trusted")
-                continue
+        def replace_with_backup(source, target):
+            if os.path.lexists(target):
+                backup = rollback / str(len(backups))
+                os.replace(target, backup)
+                backups.append((target, backup))
+            else:
+                created.append(target)
+            os.replace(source, target)
 
-            # On upgrade, don't clobber config files the user may have edited
-            if (old and member.isfile() and member.name.startswith(etc_prefix)
-                    and target.exists()):
-                if not same_content(tar, member, target):
-                    tar.extract(member.replace(name=member.name + ".rixnew"),
-                                root, filter="fully_trusted")
-                    print(f"warning: /{member.name} kept, new version saved as "
-                          f"/{member.name}.rixnew", file=sys.stderr)
-                continue
+        try:
+            for member in members:
+                target = ctx.path(member.name)
 
-            # Extract next to the target and rename over it: replacing a file
-            # this way is atomic and safe even for running programs and libc.
-            tmp_name = member.name + ".rix-tmp"
-            tar.extract(member.replace(name=tmp_name), root, filter="fully_trusted")
-            os.replace(ctx.path(tmp_name), target)
+                if member.isdir():
+                    # Keep existing directories (and dir symlinks like /lib) as they are
+                    if not os.path.lexists(target):
+                        tar.extract(member, root, filter="fully_trusted")
+                    continue
+
+                # On upgrade, don't clobber config files the user may have edited
+                if (old and member.isfile() and member.name.startswith(etc_prefix)
+                        and target.exists()):
+                    if not same_content(tar, member, target):
+                        staged = staging / (member.name + ".rixnew")
+                        staged.parent.mkdir(parents=True, exist_ok=True)
+                        tar.extract(member.replace(name=member.name + ".rixnew"),
+                                    staging, filter="fully_trusted")
+                        replace_with_backup(staged, target.with_name(target.name + ".rixnew"))
+                        print(f"warning: /{member.name} kept, new version saved as "
+                              f"/{member.name}.rixnew", file=sys.stderr)
+                    continue
+
+                staged = staging / member.name
+                staged.parent.mkdir(parents=True, exist_ok=True)
+                tar.extract(member, staging, filter="fully_trusted")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                replace_with_backup(staged, target)
+        except BaseException:
+            for target in reversed(created):
+                remove_path(ctx, "/" + str(target.relative_to(root)))
+            for target, backup in reversed(backups):
+                if os.path.lexists(target):
+                    remove_path(ctx, "/" + str(target.relative_to(root)))
+                os.replace(backup, target)
+            raise
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+            shutil.rmtree(rollback, ignore_errors=True)
 
     # Upgrade: drop files that the new version no longer ships
     dirs = created_dirs
@@ -1221,11 +1274,14 @@ def cmd_env(args):
         print(f"# prefix is {ctx.prefix}, nothing to set up")
         return
     p = ctx.prefix
-    print(f'export PATH="{p}/bin:{p}/sbin:$PATH"')
+    def quoted_path(*parts):
+        return shlex.quote(":".join(parts) + ":") + "$PATH"
+
+    print(f"export PATH={quoted_path(f'{p}/bin', f'{p}/sbin')}")
     # A trailing ':' keeps the system's default man/info paths
-    print(f'export MANPATH="{p}/share/man:$MANPATH"')
-    print(f'export INFOPATH="{p}/share/info:$INFOPATH"')
-    print(f'export PKG_CONFIG_PATH="{p}/lib/pkgconfig:{p}/share/pkgconfig:$PKG_CONFIG_PATH"')
+    print(f"export MANPATH={quoted_path(f'{p}/share/man')}")
+    print(f"export INFOPATH={quoted_path(f'{p}/share/info')}")
+    print(f"export PKG_CONFIG_PATH={quoted_path(f'{p}/lib/pkgconfig', f'{p}/share/pkgconfig')}")
 
 
 def cmd_about(args):

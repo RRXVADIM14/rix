@@ -1,0 +1,15 @@
+if [ -f /usr/local/include/iniparser/iniparser.h ]; then
+    CPPFLAGS="${CPPFLAGS:-} -I/usr/local/include/iniparser"
+fi
+
+./configure \
+    --prefix="$PREFIX" \
+    --sysconfdir="$SYSCONFDIR" \
+    --disable-output-sdl \
+    --disable-output-sdl-glsl \
+    --disable-input-pulse \
+    --disable-input-portaudio \
+    --disable-input-sndio \
+    --disable-input-jack
+make
+make DESTDIR="$PKG" install

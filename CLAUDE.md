@@ -38,7 +38,7 @@ Config file: `$RIX_CONFIG`, or `$XDG_CONFIG_HOME/rix/config.toml` (default `~/.c
 
 ## Recipes
 
-The `zlib` and `hello` recipes are test/example recipes, not real packages. There are no real recipes yet.
+The `zlib` and `hello` recipes are test/example recipes. `cava` and `helix` are real package recipes.
 
 `recipes/<name>/` contains:
 - `package.toml`: `name` (must match the directory), `version`, optional `description`, `source` and `sha256` (parallel lists, same length), `depends` (runtime, and also needed for the build), and `makedepends` (build only). Dependencies are plain names, with no version constraints. A source containing `://` is downloaded. Anything else is a file in the recipe directory, such as a patch.
